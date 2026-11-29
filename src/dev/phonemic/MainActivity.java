@@ -1,0 +1,297 @@
+package dev.phonemic;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.View;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.CompoundButton;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
+import java.util.Enumeration;
+
+/**
+ * Two independent switches: microphone (phone to PC) and speaker (PC to phone),
+ * plus the network settings. Everything else happens on the PC.
+ */
+public class MainActivity extends Activity {
+    private LinearLayout root;
+    private TextView micStatus;
+    private Button micBtn;
+    private TextView spkStatus;
+    private Button spkBtn;
+    private CheckBox netBox;
+    private EditText pw;
+    private CheckBox showPw;
+    private LinearLayout pwBox;
+    private TextView netInfo;
+
+    /** Keeps the status lines current while the screen is showing. */
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            refreshUi();
+            root.postDelayed(this, 1000);
+        }
+    };
+
+    private final Runnable soon = new Runnable() {
+        @Override
+        public void run() {
+            refreshUi();
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        int pad = dp(24);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, pad, pad, pad);
+
+        root.addView(heading("Microphone (phone to PC)"));
+        micStatus = new TextView(this);
+        micStatus.setTextSize(16);
+        micBtn = new Button(this);
+        micBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onToggleMic();
+            }
+        });
+        root.addView(micStatus);
+        root.addView(micBtn);
+
+        root.addView(heading("Speaker (PC to phone)"));
+        spkStatus = new TextView(this);
+        spkStatus.setTextSize(16);
+        spkBtn = new Button(this);
+        spkBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onToggleSpeaker();
+            }
+        });
+        root.addView(spkStatus);
+        root.addView(spkBtn);
+
+        root.addView(heading("Network (Wi-Fi or hotspot)"));
+        netBox = new CheckBox(this);
+        netBox.setText("Also accept connections over the network");
+        netBox.setChecked(Prefs.networkEnabled(this));
+        netBox.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton button, boolean checked) {
+                saveSettings();
+                refreshUi();
+            }
+        });
+        // The password stays hidden: masked, no keyboard suggestions, and only
+        // shown at all while network mode is ticked. "Show" is a deliberate peek
+        // and switches itself off whenever the app leaves the screen.
+        pwBox = new LinearLayout(this);
+        pwBox.setOrientation(LinearLayout.VERTICAL);
+        pw = new EditText(this);
+        pw.setSingleLine(true);
+        pw.setHint("Password (same one on the PC)");
+        pw.setText(Prefs.secret(this));
+        showPw = new CheckBox(this);
+        showPw.setText("Show password");
+        showPw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton button, boolean checked) {
+                applyPasswordMask(checked);
+            }
+        });
+        applyPasswordMask(false);
+        pwBox.addView(pw);
+        pwBox.addView(showPw);
+        netInfo = new TextView(this);
+        root.addView(netBox);
+        root.addView(pwBox);
+        root.addView(netInfo);
+
+        TextView help = new TextView(this);
+        help.setPadding(0, pad, 0, 0);
+        help.setText("On the PC:\n\n"
+                + "  ./pc-mic.sh       phone mic to PC\n"
+                + "  ./pc-speaker.sh   PC sound to phone\n\n"
+                + "They use USB when the phone is attached through adb, and the network "
+                + "otherwise (or force it with --net). Use either or both, in separate terminals.");
+        root.addView(help);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(root);
+        setContentView(scroll);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ticker.run();
+    }
+
+    @Override
+    protected void onPause() {
+        saveSettings();
+        showPw.setChecked(false); // cover the password again
+        root.removeCallbacks(ticker);
+        root.removeCallbacks(soon);
+        super.onPause();
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    private TextView heading(String s) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(20);
+        t.setPadding(0, dp(16), 0, dp(4));
+        return t;
+    }
+
+    private void applyPasswordMask(boolean show) {
+        int variation = show
+                ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                : InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        pw.setInputType(InputType.TYPE_CLASS_TEXT | variation);
+        pw.setSelection(pw.getText().length());
+    }
+
+    private void saveSettings() {
+        Prefs.save(this, netBox.isChecked(), pw.getText().toString().trim());
+    }
+
+    private boolean hasMicPermission() {
+        return Build.VERSION.SDK_INT < 23
+                || checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestMicPermission() {
+        if (Build.VERSION.SDK_INT >= 23) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        refreshUi();
+    }
+
+    private void startCompat(Intent svc) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            startForegroundService(svc);
+        } else {
+            startService(svc);
+        }
+    }
+
+    private void onToggleMic() {
+        Intent svc = new Intent(this, MicService.class);
+        if (MicService.running) {
+            stopService(svc);
+        } else {
+            if (!hasMicPermission()) {
+                requestMicPermission();
+                return;
+            }
+            saveSettings(); // the service reads the network settings when it starts
+            startCompat(svc);
+        }
+        // The service flips its flag asynchronously, so look again shortly.
+        root.postDelayed(soon, 300);
+    }
+
+    private void onToggleSpeaker() {
+        Intent svc = new Intent(this, SpeakerService.class);
+        if (SpeakerService.running) {
+            stopService(svc);
+        } else {
+            saveSettings();
+            startCompat(svc);
+        }
+        root.postDelayed(soon, 300);
+    }
+
+    private static String listening(boolean network) {
+        return network ? "\nListening: network and USB" : "\nListening: USB only";
+    }
+
+    /** IPv4 addresses of the phone, so you can see which one the PC should use. */
+    private static String addresses() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            Enumeration<NetworkInterface> ifs = NetworkInterface.getNetworkInterfaces();
+            while (ifs != null && ifs.hasMoreElements()) {
+                NetworkInterface ni = ifs.nextElement();
+                if (ni.isLoopback() || !ni.isUp()) {
+                    continue;
+                }
+                Enumeration<InetAddress> addrs = ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress a = addrs.nextElement();
+                    if (a instanceof Inet4Address && !a.isLoopbackAddress()) {
+                        if (sb.length() > 0) {
+                            sb.append("\n");
+                        }
+                        sb.append("  ").append(a.getHostAddress())
+                                .append("  (").append(ni.getName()).append(")");
+                    }
+                }
+            }
+        } catch (SocketException ignored) {
+        }
+        return sb.length() == 0 ? "  none (not on a network)" : sb.toString();
+    }
+
+    private void refreshUi() {
+        if (MicService.running) {
+            String problem = MicService.problem;
+            micStatus.setText((MicService.streaming ? "Streaming to the PC" : "Running, waiting for the PC")
+                    + listening(MicService.network)
+                    + (problem != null ? "\nProblem: " + problem : ""));
+            micBtn.setText("Stop microphone");
+        } else {
+            micStatus.setText(hasMicPermission()
+                    ? "Stopped"
+                    : "Stopped (Start will ask for microphone permission)");
+            micBtn.setText("Start microphone");
+        }
+
+        if (SpeakerService.running) {
+            spkStatus.setText((SpeakerService.streaming ? "Playing from the PC" : "Running, waiting for the PC")
+                    + listening(SpeakerService.network));
+            spkBtn.setText("Stop speaker");
+        } else {
+            spkStatus.setText("Stopped");
+            spkBtn.setText("Start speaker");
+        }
+
+        pwBox.setVisibility(netBox.isChecked() ? View.VISIBLE : View.GONE);
+
+        StringBuilder sb = new StringBuilder();
+        if (netBox.isChecked() && pw.getText().toString().trim().length() == 0) {
+            sb.append("Enter a password to turn network mode on.\n\n");
+        }
+        sb.append("Phone address:\n").append(addresses());
+        sb.append("\n\nChanges apply the next time you start the microphone or speaker.");
+        netInfo.setText(sb.toString());
+    }
+}

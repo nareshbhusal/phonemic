@@ -1,0 +1,22 @@
+# build output
+build/
+*.apk
+*.dex
+*.class
+
+# throwaway signing key (each person generates their own; see README)
+debug.keystore
+*.keystore
+*.jks
+
+# local PC-side state / secrets (normally lives in ~/.config/phonemic, never here)
+secret
+last_host
+.env
+
+# editors / OS
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
