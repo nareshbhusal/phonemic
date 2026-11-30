@@ -23,7 +23,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 PORT=5000
 RATE=44100          # must match SAMPLE_RATE in MicService.java
 NAME=phonemic
-FIFO=/tmp/phonemic.fifo
+FIFO="${XDG_RUNTIME_DIR:-/tmp}/phonemic.fifo"   # per-user directory, mode 0700
 PIN=1               # keep PhoneMic as the default input; --no-pin turns this off
 MODE=auto
 HOST="${PHONEMIC_HOST:-}"
@@ -72,10 +72,34 @@ else
 fi
 
 # Create the virtual input once per login session.
-if ! pactl list short sources | awk '{print $2}' | grep -qx "$NAME"; then
-  pactl load-module module-pipe-source \
-    source_name="$NAME" file="$FIFO" format=s16le rate="$RATE" channels=1 \
-    source_properties=device.description=PhoneMic >/dev/null || exit 1
+if pactl list short sources | awk '{print $2}' | grep -qx "$NAME"; then
+  # Already loaded (earlier run): feed the FIFO it was loaded with.
+  loaded="$(pactl list short modules | awk -v n="source_name=$NAME" \
+    '$2 == "module-pipe-source" && index($0, n) { print; exit }' |
+    sed -n 's/.*[ \t]file=\([^ \t]*\).*/\1/p')"
+  [ -n "$loaded" ] && FIFO="$loaded"
+else
+  # The two servers disagree about the FIFO: PulseAudio creates it itself and
+  # fails if the file already exists, while PipeWire's PulseAudio layer (the
+  # default from Ubuntu 22.10) needs it to exist already. So prepare it for the
+  # server we detect, and if that load fails try the other way once.
+  load_pipe_source() {
+    pactl load-module module-pipe-source \
+      source_name="$NAME" file="$FIFO" format=s16le rate="$RATE" channels=1 \
+      source_properties=device.description=PhoneMic >/dev/null 2>&1
+  }
+  make_fifo()  { [ -p "$FIFO" ] || { rm -f "$FIFO"; mkfifo -m 600 "$FIFO"; }; }
+  clear_fifo() { rm -f "$FIFO"; }
+  if pactl info | grep -q '^Server Name:.*PipeWire'; then
+    first=make_fifo; second=clear_fifo
+  else
+    first=clear_fifo; second=make_fifo
+  fi
+  $first
+  if ! load_pipe_source; then
+    $second
+    load_pipe_source || { echo "Could not create the PhoneMic input (pactl load-module module-pipe-source failed)." >&2; exit 1; }
+  fi
 fi
 
 # ---- keeping PhoneMic as the default input ----------------------------------
@@ -114,8 +138,14 @@ watch_pin() {
   done
 }
 
+STREAM_PID=""
 cleanup() {
+  trap '' INT TERM
   echo
+  if [ -n "$STREAM_PID" ]; then
+    pkill -P "$STREAM_PID" 2>/dev/null   # cat / parec of the running stream
+    kill "$STREAM_PID" 2>/dev/null
+  fi
   if [ -n "$WATCH_PID" ]; then
     pkill -P "$WATCH_PID" 2>/dev/null
     kill "$WATCH_PID" 2>/dev/null
@@ -125,7 +155,7 @@ cleanup() {
     echo "Default input restored to: $PREV_SOURCE"
   fi
   echo "Stopped. The PhoneMic input stays loaded; remove it with:"
-  echo "  pactl unload-module module-pipe-source"
+  echo "  pactl list short modules | awk '/module-pipe-source/ {print \$1}' | xargs -r -n1 pactl unload-module"
   exit 0
 }
 trap cleanup INT TERM
@@ -176,7 +206,9 @@ while true; do
   fi
 
   start=$SECONDS
-  ( stream_once "$host" )
+  ( stream_once "$host" ) &
+  STREAM_PID=$!
+  wait "$STREAM_PID"
   rc=$?
   if (( rc == 2 )); then
     if (( pw_warned == 0 )); then

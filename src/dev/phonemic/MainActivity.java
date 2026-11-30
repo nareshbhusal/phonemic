@@ -20,7 +20,9 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
+import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.List;
 
 /**
  * Two independent switches: microphone (phone to PC) and speaker (PC to phone),
@@ -37,6 +39,10 @@ public class MainActivity extends Activity {
     private CheckBox showPw;
     private LinearLayout pwBox;
     private TextView netInfo;
+    /** Mic start was requested but is waiting for the permission dialog. */
+    private boolean pendingMic;
+    /** Ask about notifications once per run of the app; Android also stops asking after refusals. */
+    private boolean askedNotifications;
 
     /** Keeps the status lines current while the screen is showing. */
     private final Runnable ticker = new Runnable() {
@@ -136,6 +142,10 @@ public class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
+        if (Build.VERSION.SDK_INT >= 30) {
+            scroll.setClipToPadding(false);
+            EdgeToEdge.apply(scroll); // Android 15+ draws behind the system bars
+        }
         setContentView(scroll);
     }
 
@@ -184,14 +194,43 @@ public class MainActivity extends Activity {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void requestMicPermission() {
-        if (Build.VERSION.SDK_INT >= 23) {
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+    private boolean hasNotificationPermission() {
+        return Build.VERSION.SDK_INT < 33
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * Asks for what is missing in one dialog: the microphone (only when asked for)
+     * and, on Android 13+, permission to show the service notification (once).
+     * The notification permission never blocks anything: without it the service
+     * still runs, Android just hides its notification.
+     */
+    private void requestPermissionsNow(boolean needMic) {
+        if (Build.VERSION.SDK_INT < 23) {
+            return;
+        }
+        List<String> need = new ArrayList<String>();
+        if (needMic && !hasMicPermission()) {
+            need.add(Manifest.permission.RECORD_AUDIO);
+        }
+        if (!hasNotificationPermission() && !askedNotifications) {
+            askedNotifications = true;
+            need.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        if (!need.isEmpty()) {
+            requestPermissions(need.toArray(new String[0]), 1);
         }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (pendingMic) {
+            pendingMic = false;
+            if (hasMicPermission() && !MicService.running) {
+                startMic(); // the user just said yes to the microphone: carry on
+            }
+        }
         refreshUi();
     }
 
@@ -204,18 +243,24 @@ public class MainActivity extends Activity {
     }
 
     private void onToggleMic() {
-        Intent svc = new Intent(this, MicService.class);
         if (MicService.running) {
-            stopService(svc);
+            stopService(new Intent(this, MicService.class));
+            // The service flips its flag asynchronously, so look again shortly.
+            root.postDelayed(soon, 300);
+        } else if (!hasMicPermission()) {
+            // Android 14+ refuses to start a microphone service without this
+            // permission, so wait for the answer before starting.
+            pendingMic = true;
+            requestPermissionsNow(true);
         } else {
-            if (!hasMicPermission()) {
-                requestMicPermission();
-                return;
-            }
-            saveSettings(); // the service reads the network settings when it starts
-            startCompat(svc);
+            requestPermissionsNow(false); // notifications, once; does not wait
+            startMic();
         }
-        // The service flips its flag asynchronously, so look again shortly.
+    }
+
+    private void startMic() {
+        saveSettings(); // the service reads the network settings when it starts
+        startCompat(new Intent(this, MicService.class));
         root.postDelayed(soon, 300);
     }
 
@@ -224,6 +269,7 @@ public class MainActivity extends Activity {
         if (SpeakerService.running) {
             stopService(svc);
         } else {
+            requestPermissionsNow(false);
             saveSettings();
             startCompat(svc);
         }

@@ -9,6 +9,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Keeps the CPU / Wi-Fi awake while audio is streaming with the screen off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Android 14+ (apps targeting 34+): one permission per foreground-service type.
+         Older Android ignores these lines. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Android 13+ (apps targeting 33+): lets the "service is running" notification show. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:label="PhoneMic"

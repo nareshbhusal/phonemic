@@ -3,28 +3,33 @@
 # PhoneMic
 
 Use an Android phone as the **microphone** and/or **speaker** of a Linux PC
-(PulseAudio), over USB or over the network (Wi-Fi, or either device's hotspot).
+(PulseAudio or PipeWire), over USB or over the network (Wi-Fi, or either device's hotspot).
 
 Written for the case where a Bluetooth headset's microphone does not work on
 Ubuntu 20.04 and the phone in your pocket is a perfectly good mic. No Gradle, no
 third-party libraries: one small Android app, built with the plain SDK tools,
 plus two bash scripts.
 
-> Built with [Claude](https://www.anthropic.com/claude) (Claude Sonnet 5.5, by Anthropic),
-> working together with a human who tested it on real hardware and decided what it should do.
+> Written entirely by [Claude](https://www.anthropic.com/claude) (Claude Sonnet 5.5, by Anthropic):
+> the Android app, the PC scripts, the build script, the icon and this README.
 > Review the code before you trust it with your network, as with any code you did not write yourself.
 
 ## Requirements
 
-- **PC:** Linux with PulseAudio, `pactl`/`parec`
-  (`pulseaudio-utils`), `adb` for USB, and the usual `bash`, `coreutils`,
-  `iproute2`. Developed on Ubuntu 20.04.
-- **Phone:** the APK is built to install on Android 4.4 and newer (`MIN_API` in `build.sh`); developed and used on Android 8.1.
+- **PC:** Linux with PulseAudio **or PipeWire** (Ubuntu 22.10 and later use
+  PipeWire by default, with its PulseAudio-compatible server `pipewire-pulse`; the
+  scripts only talk to that PulseAudio interface, so both work). You need `pactl`,
+  `parec` (and `paplay` for testing) from `pulseaudio-utils`, `adb` for USB, and
+  the usual `bash`, `coreutils`, `iproute2`. Developed on Ubuntu 20.04.
+- **Phone:** Android 4.4 or newer (`MIN_API` in `build.sh`), including the latest releases; developed and used on Android 8.1.
 - **To build:** a JDK (`openjdk-17-jdk-headless`), `zip`, `unzip`, `curl`, and
   roughly 1 GB of disk for the Android SDK pieces.
 
-Tested on Ubuntu 20.04 with an Android 8.1 phone, over USB and over Wi-Fi/hotspot.
-Other combinations are untested.
+Used on real hardware: Ubuntu 20.04 (PulseAudio) with an Android 8.1 phone, over
+USB and over Wi-Fi/hotspot. The PC scripts were additionally tested, with fake
+phones and virtual audio devices (no real sound hardware), against PulseAudio 16.1
+and PipeWire 1.0.5 on Ubuntu 24.04. Android versions newer than 8.1 are untested
+on real phones; see "Android versions" below.
 
 ## How it works
 
@@ -129,6 +134,39 @@ the network otherwise; `--usb` forces USB.
 - There is no analytics, no internet access beyond the local sockets, and no
   account.
 
+## Android versions
+
+One APK covers everything from Android 4.4 up to Android 17: there is no native
+code, so there is nothing to split by CPU or screen. The app targets API 36 and
+checks the Android version at run time where behaviour differs.
+
+| Android | What the app does there |
+|---|---|
+| 8.1 (what it was developed on) | Foreground service with a notification; asks for the microphone on first use. |
+| 12+ | The notification appears immediately and the PendingIntent is marked immutable. Android shows a microphone indicator while streaming. |
+| 13+ | On first Start it asks for permission to show notifications. Saying no is fine: the service still runs, Android just hides its notification. |
+| 14+ | A microphone service must be declared with its type and permission (done in the manifest) and may only start with the microphone permission granted. The app waits for your answer before starting it. |
+| 15+ | Apps are drawn edge to edge; the screen is padded so nothing sits under the status or navigation bar. |
+| 17 | Background-audio and local-network restrictions are aimed at apps targeting 37 or newer, which this is not. |
+
+Do **not** raise `TARGET_API` to 37 or higher yet: Android 17 then blocks local
+network access by default, which network mode needs. The app would have to ask for
+the `ACCESS_LOCAL_NETWORK` permission first. USB mode would be unaffected.
+
+None of this was run on a phone newer than Android 8.1; it was checked by building
+the package with the real `aapt2`, `zipalign` and `apksigner` and by running the
+service logic on a computer. Sources: Android's behavior-change pages for
+[Android 16](https://developer.android.com/about/versions/16/behavior-changes-16) and
+[Android 17](https://developer.android.com/about/versions/17/behavior-changes-17),
+and the [foreground service rules](https://developer.android.com/develop/background-work/services/fgs/changes).
+
+Installing: Android 14+ refuses apps that target below API 23 (24 from Android 15),
+which does not affect this one. Google's developer-verification programme for
+sideloaded apps says that `adb install` stays exempt
+([Google's explanation](https://support.google.com/android-developer-console/answer/16561738)),
+so install with `./build.sh install` or `adb install -r phonemic.apk`. Tapping the
+APK file on the phone may go through Android's "unverified developer" steps instead.
+
 ## Phone calls and other apps
 
 - Ordinary phone use is untouched: calls, texts and apps all work while
@@ -168,6 +206,7 @@ the network otherwise; `--usb` forces USB.
 | Password rejected | Retype it in the app and delete `~/.config/phonemic/secret` on the PC. |
 | Phone not found over the network | Check the phone's address in the app and use `--host IP`. Make sure network mode was ticked **before** the service was started (look for "Listening: network and USB"). |
 | Silence or "Problem:" in the app | Another app or a call has the microphone; also check microphone permission. |
+| `Could not create the PhoneMic input` | The audio server refused the virtual mic. Check `pactl info` works, then run `pactl list short modules` and unload a stale `module-pipe-source`. |
 | A headset still takes over the input | Make sure `pc-mic.sh` is still running and `--no-pin` was not used. |
 | Stream drops with the screen off | Exempt PhoneMic from battery optimization in Android settings. |
 | Crackling speaker | Raise `TRACK_BUFFER_BYTES` in `SpeakerService.java` and rebuild. |
@@ -180,7 +219,7 @@ the network otherwise; `--usb` forces USB.
   headphones on the phone for the speaker side.
 - If the Wi-Fi drops completely and audio stops without recovering once the
   network is back, press Ctrl+C and run the script again.
-- The Android audio code has only been run on the author's own phone; the
+- The Android audio code has only been run on an Android 8.1 phone; the
   password handshake, the service logic and the PC scripts were also tested
   against each other on a computer.
 
@@ -190,8 +229,9 @@ the network otherwise; `--usb` forces USB.
 AndroidManifest.xml   app manifest (permissions, services, icon)
 build.sh              Gradle-free build + signing (+ "install")
 src/dev/phonemic/     the app: MainActivity, MicService, SpeakerService,
-                      BridgeService (shared listen/auth/newest-wins), Auth, Prefs
-res/                  launcher icon (adaptive + PNG fallbacks)
+                      BridgeService (shared listen/auth/newest-wins), Auth, Prefs,
+                      Notifications, EdgeToEdge
+res/                  launcher icon (adaptive + PNG fallbacks) and notification icon
 docs/                 icon source (SVG) and README image
 common.sh             shared PC-side helpers (password, phone discovery)
 pc-mic.sh             phone mic -> PulseAudio input "PhoneMic"

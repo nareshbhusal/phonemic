@@ -76,8 +76,14 @@ if ! pactl list short sinks | awk '{print $2}' | grep -qx "$SINK"; then
     sink_properties=device.description=PhoneSpeaker)" || exit 1
 fi
 
+STREAM_PID=""
 cleanup() {
+  trap '' INT TERM
   echo
+  if [ -n "$STREAM_PID" ]; then
+    pkill -P "$STREAM_PID" 2>/dev/null   # cat / parec of the running stream
+    kill "$STREAM_PID" 2>/dev/null
+  fi
   if [ -n "$MODULE_ID" ]; then
     pactl unload-module "$MODULE_ID" 2>/dev/null
     echo "Stopped and removed the PhoneSpeaker output."
@@ -133,7 +139,9 @@ while true; do
   fi
 
   start=$SECONDS
-  ( stream_once "$host" )
+  ( stream_once "$host" ) &
+  STREAM_PID=$!
+  wait "$STREAM_PID"
   rc=$?
   if (( rc == 2 )); then
     if (( pw_warned == 0 )); then

@@ -9,11 +9,15 @@ set -euo pipefail
 
 # ---- settings you may want to change ---------------------------------------
 MIN_API=19          # oldest Android the APK installs on (19 = Android 4.4)
-TARGET_API=28
+# One APK for every version, 4.4 up to the newest. The code checks the Android
+# version at run time where behaviour differs. Do NOT raise this to 37 without
+# adding the ACCESS_LOCAL_NETWORK runtime permission: Android 17 blocks LAN
+# access (which network mode needs) for apps targeting 37 or higher.
+TARGET_API=36
 PLATFORM=android-34 # only used to compile against; does not limit the phone
 BUILD_TOOLS=34.0.0
-VERSION_CODE=2
-VERSION_NAME=1.1
+VERSION_CODE=3
+VERSION_NAME=1.2
 # If this URL ever 404s, copy the "Command line tools only" Linux link from
 # https://developer.android.com/studio#command-line-tools-only
 CMDLINE_URL=https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
@@ -92,6 +96,12 @@ echo ">> package + sign"
 "$BT/zipalign" -f -p 4 "$OUT/base.apk" "$OUT/aligned.apk"
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:phonemic --key-pass pass:phonemic \
   --out "$HERE/phonemic.apk" "$OUT/aligned.apk"
+
+# 7. Check the result: signature (Android 11+ needs v2+), alignment, manifest ----
+echo ">> verify"
+"$BT/apksigner" verify --min-sdk-version "$MIN_API" "$HERE/phonemic.apk"
+"$BT/zipalign" -c -p 4 "$HERE/phonemic.apk"
+"$BT/aapt2" dump badging "$HERE/phonemic.apk" | grep -E "^(package|sdkVersion|targetSdkVersion|application-label:)"
 
 echo
 echo "Built: $HERE/phonemic.apk"

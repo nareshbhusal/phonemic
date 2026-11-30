@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <!-- Status-bar icon of the service notification: white on transparent, as Android requires. -->
+  <g fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round">
+    <path d="M9,5 a3,3 0 0 1 6,0 v6 a3,3 0 0 1 -6,0 z" fill="#FFFFFF" stroke="none"/>
+    <path d="M6,10.5 a6,6 0 0 0 12,0"/>
+    <path d="M12,16.5 v3.5"/>
+    <path d="M9,20 h6"/>
+  </g>
+</svg>
