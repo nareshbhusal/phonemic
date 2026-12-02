@@ -3,11 +3,12 @@ package dev.phonemic;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-/** The two network settings: on/off and the shared password. */
+/** Settings: network on/off, the shared password, and the Bluetooth microphone switch. */
 final class Prefs {
     private static final String FILE = "phonemic";
     private static final String KEY_NET = "network";
     private static final String KEY_SECRET = "secret";
+    private static final String KEY_BT_MIC = "bt_mic";
 
     private Prefs() {
     }
@@ -27,5 +28,14 @@ final class Prefs {
 
     static void save(Context c, boolean network, String secret) {
         p(c).edit().putBoolean(KEY_NET, network).putString(KEY_SECRET, secret).apply();
+    }
+
+    /** Use a connected Bluetooth headset's microphone? On unless switched off. */
+    static boolean btMic(Context c) {
+        return p(c).getBoolean(KEY_BT_MIC, true);
+    }
+
+    static void setBtMic(Context c, boolean on) {
+        p(c).edit().putBoolean(KEY_BT_MIC, on).apply();
     }
 }

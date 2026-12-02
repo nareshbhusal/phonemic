@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # PC side of speaker mode: creates a virtual output called "PhoneSpeaker" and
-# streams whatever is played to it to the phone. Choose PhoneSpeaker as the
-# output device in Sound settings (or: pactl set-default-sink phonespk), and
-# start the speaker in the app first.
+# streams whatever is played to it to the phone, and keeps it as the default
+# output while this script runs. Start the speaker in the app first.
 set -u
 
 usage() {
   cat <<'E'
-usage: pc-speaker.sh [--usb | --net | --host IP]
+usage: pc-speaker.sh [--usb | --net | --host IP] [--no-pin]
 
   (default)   USB if the phone is attached through adb, otherwise the network
   --usb       connect through adb (USB cable, or adb over Wi-Fi)
   --net       connect over the network; the phone is found automatically
   --host IP   connect over the network to this address (implies --net)
+  --no-pin    do not change the default output device
 
 Network mode needs the same password as in the app. You are asked for it once
 and it is saved to ~/.config/phonemic/secret (or set PHONEMIC_SECRET).
@@ -24,6 +24,9 @@ PORT=5001
 RATE=48000          # must match SAMPLE_RATE in SpeakerService.java
 SINK=phonespk
 MODULE_ID=""
+PIN=1               # keep PhoneSpeaker as the default output; --no-pin turns this off
+WATCH_PID=""
+PREV_SINK=""
 MODE=auto
 HOST="${PHONEMIC_HOST:-}"
 [ -n "$HOST" ] && MODE=net
@@ -35,6 +38,7 @@ while [ $# -gt 0 ]; do
     --host)
       [ $# -ge 2 ] || { echo "--host needs an address" >&2; exit 1; }
       HOST="$2"; MODE=net; shift ;;
+    --no-pin) PIN=0 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1 (try --help)" >&2; exit 1 ;;
   esac
@@ -76,6 +80,39 @@ if ! pactl list short sinks | awk '{print $2}' | grep -qx "$SINK"; then
     sink_properties=device.description=PhoneSpeaker)" || exit 1
 fi
 
+# ---- keeping PhoneSpeaker as the default output -----------------------------
+default_sink() {
+  # `pactl get-default-sink` does not exist in the PulseAudio on Ubuntu 20.04.
+  pactl info | sed -n 's/^Default Sink: //p'
+}
+
+pin_once() {
+  if [ "$(default_sink)" != "$SINK" ]; then
+    pactl set-default-sink "$SINK" 2>/dev/null
+  fi
+
+  # Move playing streams that sit on another output to PhoneSpeaker. Apps whose
+  # last output was remembered (e.g. your headset) would otherwise keep going
+  # there. Streams that refuse to be moved just fail.
+  local sinks id sink name
+  sinks="$(pactl list short sinks)"
+  pactl list short sink-inputs | while read -r id sink _; do
+    name="$(printf '%s\n' "$sinks" | awk -v i="$sink" '$1 == i { print $2; exit }')"
+    [ "$name" = "$SINK" ] || pactl move-sink-input "$id" "$SINK" 2>/dev/null
+  done
+}
+
+watch_pin() {
+  pin_once
+  # Re-pin when the default changes, a new output appears, or a new playback
+  # stream starts. A stream you move by hand afterwards is left where you put it.
+  pactl subscribe | while read -r line; do
+    case "$line" in
+      *" on server"*|*"'new' on sink"*|*"'new' on sink-input"*) pin_once ;;
+    esac
+  done
+}
+
 STREAM_PID=""
 cleanup() {
   trap '' INT TERM
@@ -83,6 +120,16 @@ cleanup() {
   if [ -n "$STREAM_PID" ]; then
     pkill -P "$STREAM_PID" 2>/dev/null   # cat / parec of the running stream
     kill "$STREAM_PID" 2>/dev/null
+  fi
+  if [ -n "$WATCH_PID" ]; then
+    pkill -P "$WATCH_PID" 2>/dev/null
+    kill "$WATCH_PID" 2>/dev/null
+  fi
+  # Restore the default first, so streams on PhoneSpeaker fall back to it when
+  # the sink is removed below.
+  if [ -n "$PREV_SINK" ]; then
+    pactl set-default-sink "$PREV_SINK" 2>/dev/null
+    echo "Default output restored to: $PREV_SINK"
   fi
   if [ -n "$MODULE_ID" ]; then
     pactl unload-module "$MODULE_ID" 2>/dev/null
@@ -115,7 +162,19 @@ stream_once() {
   return 0
 }
 
-echo "Streaming PhoneSpeaker to the phone. Choose it as the output device."
+if (( PIN )); then
+  prev="$(default_sink)"
+  case "$prev" in
+    ""|"$SINK") ;;
+    *) PREV_SINK="$prev" ;;
+  esac
+  watch_pin &
+  WATCH_PID=$!
+  echo "Pinning PhoneSpeaker as the default output (playing streams on other outputs are moved to it)."
+  echo "Run with --no-pin to leave your output settings alone."
+else
+  echo "Not pinning: choose PhoneSpeaker as the output device in Sound settings."
+fi
 echo "Start the speaker in the app. Ctrl+C to stop."
 
 host="$HOST"

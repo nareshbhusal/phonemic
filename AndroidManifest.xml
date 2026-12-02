@@ -13,6 +13,11 @@
          Older Android ignores these lines. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Bringing up a Bluetooth headset's microphone link (see BluetoothMic.java). -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Android 12+: talking to a paired Bluetooth device ("Nearby devices"). Optional:
+         without it the app simply keeps using the phone's own microphone. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Android 13+ (apps targeting 33+): lets the "service is running" notification show. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 

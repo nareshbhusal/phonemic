@@ -84,12 +84,11 @@ sudo apt install adb
 1. In the app, tap "Start microphone" and/or "Start speaker" (the first mic start
    asks for microphone permission).
 2. On the PC, in separate terminals: `./pc-mic.sh` and/or `./pc-speaker.sh`.
-   Pick "PhoneSpeaker" as the output in Sound settings (or
-   `pactl set-default-sink phonespk`). The mic needs no picking: it is pinned as
-   the default input while the script runs (recording streams on other inputs
-   are moved to it, and your previous default is restored on Ctrl+C;
-   `--no-pin` skips this). This is what stops a Bluetooth headset that connects
-   later from taking over the input.
+   Nothing needs picking in Sound settings: each script makes its device the
+   default while it runs ("PhoneMic" as the input, "PhoneSpeaker" as the output),
+   moves streams that are already using another device onto it, and puts the
+   default back if a Bluetooth headset or anything else grabs it later. Your
+   previous defaults are restored on Ctrl+C. `--no-pin` skips all of this.
 
 ## Use over the network
 
@@ -167,6 +166,36 @@ sideloaded apps says that `adb install` stays exempt
 so install with `./build.sh install` or `adb install -r phonemic.apk`. Tapping the
 APK file on the phone may go through Android's "unverified developer" steps instead.
 
+## Using Bluetooth headphones on the phone
+
+Connect your earbuds to the **phone** as usual. By default the app then records
+from the **earbuds' microphone** instead of the phone's own. Android does not do
+that by itself for an app like this: the app has to bring up the earbuds' voice
+link and record from it, and it does so whenever the box "Use the Bluetooth
+headset's microphone when one is connected" is ticked. It follows the earbuds
+while streaming: connect them and it switches within about a second, disconnect
+them and it goes back to the phone mic, without dropping the PC connection. The
+line under the microphone button says which mic is in use.
+
+What it costs, which is how Bluetooth works rather than a quirk of this app:
+
+- The voice link is phone-call quality: 16 kHz (or 8 kHz) mono. The app converts
+  it to the 44.1 kHz the PC expects, which cannot add the missing quality.
+- While the voice link is up, sound played to the earbuds drops to the same call
+  quality, including the speaker mode. Untick the box to get full-quality sound
+  and the phone's own microphone back.
+- Android 12 and later asks for "Nearby devices" permission; if you refuse, the
+  phone's own microphone is used. Android 5 and older cannot be asked whether a
+  headset is connected, so the option does nothing there.
+- If the earbuds' voice link does not come up, the phone's mic is used and the
+  app tries again after 30 seconds.
+
+This has not been run with real earbuds yet: the switching logic, the sample-rate
+conversion and both Android code paths were tested against a simulated phone and
+headset. The app's
+"Microphones Android sees" line lists what the phone reports, which is the first
+thing to look at if the earbuds are not picked up.
+
 ## Phone calls and other apps
 
 - Ordinary phone use is untouched: calls, texts and apps all work while
@@ -207,7 +236,8 @@ APK file on the phone may go through Android's "unverified developer" steps inst
 | Phone not found over the network | Check the phone's address in the app and use `--host IP`. Make sure network mode was ticked **before** the service was started (look for "Listening: network and USB"). |
 | Silence or "Problem:" in the app | Another app or a call has the microphone; also check microphone permission. |
 | `Could not create the PhoneMic input` | The audio server refused the virtual mic. Check `pactl info` works, then run `pactl list short modules` and unload a stale `module-pipe-source`. |
-| A headset still takes over the input | Make sure `pc-mic.sh` is still running and `--no-pin` was not used. |
+| A headset still takes over the input or output | Make sure `pc-mic.sh` / `pc-speaker.sh` is still running and `--no-pin` was not used. |
+| Earbuds connected to the phone but the phone's mic is still used | Is the box ticked? Does "Microphones Android sees" (shown while the microphone is stopped) list a Bluetooth headset? If not, Android does not report the earbuds as having a microphone, and the app cannot use it. |
 | Stream drops with the screen off | Exempt PhoneMic from battery optimization in Android settings. |
 | Crackling speaker | Raise `TRACK_BUFFER_BYTES` in `SpeakerService.java` and rebuild. |
 | Build fails downloading the SDK | See the URL note under Build. |
@@ -230,7 +260,8 @@ AndroidManifest.xml   app manifest (permissions, services, icon)
 build.sh              Gradle-free build + signing (+ "install")
 src/dev/phonemic/     the app: MainActivity, MicService, SpeakerService,
                       BridgeService (shared listen/auth/newest-wins), Auth, Prefs,
-                      Notifications, EdgeToEdge
+                      Notifications, EdgeToEdge, BluetoothMic (headset mic link),
+                      Upsampler (8/16 kHz to 44.1 kHz)
 res/                  launcher icon (adaptive + PNG fallbacks) and notification icon
 docs/                 icon source (SVG) and README image
 common.sh             shared PC-side helpers (password, phone discovery)

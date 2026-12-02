@@ -32,6 +32,8 @@ public class MainActivity extends Activity {
     private LinearLayout root;
     private TextView micStatus;
     private Button micBtn;
+    private CheckBox btBox;
+    private TextView micRoute;
     private TextView spkStatus;
     private Button spkBtn;
     private CheckBox netBox;
@@ -43,6 +45,7 @@ public class MainActivity extends Activity {
     private boolean pendingMic;
     /** Ask about notifications once per run of the app; Android also stops asking after refusals. */
     private boolean askedNotifications;
+    private boolean askedBluetooth;
 
     /** Keeps the status lines current while the screen is showing. */
     private final Runnable ticker = new Runnable() {
@@ -81,6 +84,22 @@ public class MainActivity extends Activity {
         });
         root.addView(micStatus);
         root.addView(micBtn);
+        btBox = new CheckBox(this);
+        btBox.setText("Use the Bluetooth headset's microphone when one is connected");
+        btBox.setChecked(Prefs.btMic(this));
+        btBox.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton button, boolean checked) {
+                Prefs.setBtMic(MainActivity.this, checked); // takes effect within a second, even while streaming
+                if (checked) {
+                    requestPermissionsNow(false);
+                }
+                refreshUi();
+            }
+        });
+        micRoute = new TextView(this);
+        root.addView(btBox);
+        root.addView(micRoute);
 
         root.addView(heading("Speaker (PC to phone)"));
         spkStatus = new TextView(this);
@@ -201,10 +220,12 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Asks for what is missing in one dialog: the microphone (only when asked for)
-     * and, on Android 13+, permission to show the service notification (once).
-     * The notification permission never blocks anything: without it the service
-     * still runs, Android just hides its notification.
+     * Asks for what is missing in one dialog: the microphone (only when asked for),
+     * on Android 13+ permission to show the service notification, and on Android 12+
+     * Bluetooth access when the Bluetooth microphone is switched on (each once).
+     * Only the microphone blocks anything: without notifications the service still
+     * runs (Android just hides its notification), and without Bluetooth the phone's
+     * own microphone is used.
      */
     private void requestPermissionsNow(boolean needMic) {
         if (Build.VERSION.SDK_INT < 23) {
@@ -217,6 +238,14 @@ public class MainActivity extends Activity {
         if (!hasNotificationPermission() && !askedNotifications) {
             askedNotifications = true;
             need.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        // Android 12+ wants this for Bluetooth headsets. Never blocks anything:
+        // if refused, the phone's own microphone is used.
+        if (Build.VERSION.SDK_INT >= 31 && btBox.isChecked() && !askedBluetooth
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                != PackageManager.PERMISSION_GRANTED) {
+            askedBluetooth = true;
+            need.add(Manifest.permission.BLUETOOTH_CONNECT);
         }
         if (!need.isEmpty()) {
             requestPermissions(need.toArray(new String[0]), 1);
@@ -307,6 +336,14 @@ public class MainActivity extends Activity {
         return sb.length() == 0 ? "  none (not on a network)" : sb.toString();
     }
 
+    private String btNote() {
+        return btBox.isChecked()
+                ? "\n\nThe headset's microphone puts it into phone-call mode: its sound is lower quality, "
+                + "and sound played to the headset, speaker mode included, drops to the same quality "
+                + "while that is on. Untick the box to keep using the phone's own microphone."
+                : "";
+    }
+
     private void refreshUi() {
         if (MicService.running) {
             String problem = MicService.problem;
@@ -314,11 +351,14 @@ public class MainActivity extends Activity {
                     + listening(MicService.network)
                     + (problem != null ? "\nProblem: " + problem : ""));
             micBtn.setText("Stop microphone");
+            String route = MicService.route;
+            micRoute.setText((route != null ? "Microphone in use: " + route : "") + btNote());
         } else {
             micStatus.setText(hasMicPermission()
                     ? "Stopped"
                     : "Stopped (Start will ask for microphone permission)");
             micBtn.setText("Start microphone");
+            micRoute.setText("Microphones Android sees: " + BluetoothMic.describeInputs(this) + btNote());
         }
 
         if (SpeakerService.running) {
@@ -337,7 +377,8 @@ public class MainActivity extends Activity {
             sb.append("Enter a password to turn network mode on.\n\n");
         }
         sb.append("Phone address:\n").append(addresses());
-        sb.append("\n\nChanges apply the next time you start the microphone or speaker.");
+        sb.append("\n\nNetwork changes apply the next time you start the microphone or speaker.");
+
         netInfo.setText(sb.toString());
     }
 }

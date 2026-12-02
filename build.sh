@@ -16,8 +16,8 @@ MIN_API=19          # oldest Android the APK installs on (19 = Android 4.4)
 TARGET_API=36
 PLATFORM=android-34 # only used to compile against; does not limit the phone
 BUILD_TOOLS=34.0.0
-VERSION_CODE=3
-VERSION_NAME=1.2
+VERSION_CODE=4
+VERSION_NAME=1.3
 # If this URL ever 404s, copy the "Command line tools only" Linux link from
 # https://developer.android.com/studio#command-line-tools-only
 CMDLINE_URL=https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
