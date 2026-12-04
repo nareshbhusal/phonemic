@@ -270,6 +270,4 @@ pc-speaker.sh         PulseAudio output "PhoneSpeaker" -> phone
 ```
 
 ## License
-
-Add a `LICENSE` file of your choice before publishing (MIT or Apache-2.0 are
-common). Until then, all rights are reserved by default.
+MIT
